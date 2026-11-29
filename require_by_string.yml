@@ -1,0 +1,10 @@
+---
+# Roblox's library file only knows require(ModuleScript). This project uses
+# string requires such as require("./Levels"), which Roblox and Lune both
+# support, so let require take any argument.
+base: roblox
+name: require_by_string
+globals:
+  require:
+    args:
+      - type: any

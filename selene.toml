@@ -1,4 +1,4 @@
-std = "roblox"
+std = "require_by_string"
 
 [lints]
 # Tests run under Lune, which provides its own globals.
