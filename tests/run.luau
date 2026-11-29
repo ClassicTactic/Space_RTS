@@ -9,6 +9,7 @@ require("./Formation.spec")(Test)
 require("./Battle.spec")(Test)
 require("./Economy.spec")(Test)
 require("./Config.spec")(Test)
+require("./Map.spec")(Test)
 
 if Test.summary() > 0 then
 	process.exit(1)
