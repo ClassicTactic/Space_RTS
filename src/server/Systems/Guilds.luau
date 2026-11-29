@@ -416,18 +416,18 @@ local function onJoin(player: Player, gid: string)
 		Net.fail("Leave your guild first")
 	end
 	local key = tostring(player.UserId)
-	local rec = mutate(gid, function(rec)
-		if rec.galaxy ~= galaxyOf(p) then
+	local rec = mutate(gid, function(r)
+		if r.galaxy ~= galaxyOf(p) then
 			return "That guild is in another galaxy"
 		end
-		if not rec.open and not rec.invites[key] then
+		if not r.open and not r.invites[key] then
 			return "That guild is invite only"
 		end
-		if SocialRules.memberCount(rec) >= Config.GUILD_MAX then
+		if SocialRules.memberCount(r) >= Config.GUILD_MAX then
 			return `That guild is full ({Config.GUILD_MAX} players)`
 		end
-		rec.invites[key] = nil
-		rec.members[key] = { name = p.name, rank = "member", power = Social.power(p), joined = Galaxy.now() }
+		r.invites[key] = nil
+		r.members[key] = { name = p.name, rank = "member", power = Social.power(p), joined = Galaxy.now() }
 		return nil
 	end)
 	setGuildOf(player.UserId, gid)
@@ -442,8 +442,8 @@ local function onLeave(player: Player)
 	if not gid then
 		Net.fail("You're not in a guild")
 	end
-	local rec = mutate(gid, function(rec)
-		SocialRules.removeMember(rec, player.UserId)
+	local rec = mutate(gid, function(r)
+		SocialRules.removeMember(r, player.UserId)
 		return nil
 	end)
 	setGuildOf(player.UserId, nil)
