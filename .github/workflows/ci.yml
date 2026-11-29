@@ -26,4 +26,6 @@ jobs:
         run: lune run tests/run
 
       - name: Build the place file
-        run: rojo build default.project.json -o build/SeedWar.rbxl
+        run: |
+          mkdir -p build
+          rojo build default.project.json -o build/SeedWar.rbxl
