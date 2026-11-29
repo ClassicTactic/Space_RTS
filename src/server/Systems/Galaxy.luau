@@ -16,6 +16,8 @@ local World = (require :: any)(Shared:WaitForChild("Config"):WaitForChild("World
 local Combat = (require :: any)(Shared:WaitForChild("Config"):WaitForChild("Combat"))
 local NetDefs = (require :: any)(Shared:WaitForChild("Net"))
 
+local Signal = (require :: any)(Shared:WaitForChild("Signal"))
+
 local Net = require(script.Parent.Net)
 
 export type Step = { number }
@@ -38,6 +40,7 @@ export type MapFleet = {
 	charges: { full: number, fillingSince: number },
 	planet: number?, -- for raiders: the planet they guard
 	stepsTaken: number?,
+	remote: boolean?, -- controlled by another server of this galaxy
 }
 
 export type PlanetState = {
@@ -58,14 +61,27 @@ Galaxy.order = 1
 
 Galaxy.DEFAULT_SEED = 20261129
 
+Galaxy.id = 0 -- which galaxy this server runs (from the galaxy directory); 0 until loaded
+Galaxy.loaded = false
+Galaxy.ready = false -- loaded and synced with the other servers of the galaxy
 Galaxy.map = nil :: any
 Galaxy.idx = nil :: any
 Galaxy.planets = {} :: { [number]: PlanetState }
 Galaxy.moonHp = {} :: { [number]: number }
+Galaxy.moonGone = {} :: { [number]: number } -- moon id -> when it was looted to nothing
 Galaxy.fleets = {} :: { [string]: MapFleet }
 
 local occupied: { [number]: string } = {} -- tile key -> fleet id
 local watching: { [Player]: { [number]: boolean } } = {}
+local onLoad: { () -> () } = {}
+
+-- Fired for every local change, so the shared galaxy (GalaxyShare) can pass it on to the
+-- other servers of this galaxy: (kind: "fleet" | "fleetGone" | "planet", id).
+Galaxy.localChange = Signal.new()
+-- Fired with (fleet) when another server starts or changes a fleet's move.
+Galaxy.remoteMoved = Signal.new()
+-- True while applying a change that came from another server (so it isn't sent back).
+local applyingRemote = false
 
 function Galaxy.now(): number
 	return workspace:GetServerTimeNow()
@@ -195,6 +211,9 @@ end
 
 -- Tell every phone looking at the fleet (and its owner) that it changed.
 function Galaxy.fleetChanged(f: MapFleet, oldChunk: number?)
+	if not applyingRemote then
+		Galaxy.localChange:fire("fleet", f.id)
+	end
 	local chunks = { chunkOfFleet(f) }
 	if oldChunk and oldChunk ~= chunks[1] then
 		table.insert(chunks, oldChunk)
@@ -215,6 +234,9 @@ function Galaxy.fleetChanged(f: MapFleet, oldChunk: number?)
 end
 
 function Galaxy.planetChanged(id: number)
+	if not applyingRemote then
+		Galaxy.localChange:fire("planet", id)
+	end
 	local p = Galaxy.map.planets[id]
 	sendToWatchers({ Grid.chunkKey(Grid.chunkOf(p.x, p.y)) }, NetDefs.PUSHES.planet, Galaxy.planetView(id))
 end
@@ -235,6 +257,9 @@ function Galaxy.remove(id: string)
 		occupied[Grid.key(f.x, f.y)] = nil
 	end
 	Galaxy.fleets[id] = nil
+	if not applyingRemote then
+		Galaxy.localChange:fire("fleetGone", id)
+	end
 	local data = { id = id }
 	sendToWatchers({ chunkOfFleet(f) }, NetDefs.PUSHES.fleetGone, data)
 	local owner = if f.owner > 0 then Players:GetPlayerByUserId(f.owner) else nil
@@ -303,6 +328,9 @@ end
 local MAX_WATCHED = 64
 
 local function onWatch(player: Player, keys: { number }): { any }
+	if not Galaxy.loaded then
+		return {}
+	end
 	if #keys > MAX_WATCHED then
 		Net.fail("Too many chunks")
 	end
@@ -325,6 +353,9 @@ end
 
 -- The far-zoom heat map: owned planets and fleets per chunk.
 local function onHeat(player: Player): { [string]: any }
+	if not Galaxy.loaded then
+		return { planets = {}, fleets = {}, mine = {} }
+	end
 	local planets: { [number]: number } = {}
 	local mine: { [number]: number } = {}
 	for id, s in Galaxy.planets do
@@ -356,8 +387,6 @@ local function onHeat(player: Player): { [string]: any }
 end
 
 function Galaxy.init()
-	local seed = workspace:GetAttribute("GalaxySeed")
-	Galaxy.load(if type(seed) == "number" then seed else Galaxy.DEFAULT_SEED)
 	Net.on("watch", onWatch)
 	Net.on("heat", onHeat)
 	Players.PlayerRemoving:Connect(function(player)
@@ -365,8 +394,144 @@ function Galaxy.init()
 	end)
 end
 
+-- Runs `fn` once the galaxy is loaded (right away if it already is). Callbacks run in the
+-- order they were added, so restoring saved state can go before raiders spawn.
+function Galaxy.whenLoaded(fn: () -> ())
+	if Galaxy.ready then
+		task.spawn(fn)
+	else
+		table.insert(onLoad, fn)
+	end
+end
+
+-- Waits until the galaxy is loaded and every load callback (shared state, raiders) has run.
+function Galaxy.waitLoaded()
+	while not Galaxy.ready do
+		task.wait(0.1)
+	end
+end
+
+-- Loads the galaxy this server runs. Called once, by the router, when the first player's
+-- galaxy is known.
+function Galaxy.open(id: number, seed: number)
+	if Galaxy.loaded then
+		return
+	end
+	Galaxy.id = id
+	Galaxy.load(seed)
+	Galaxy.loaded = true
+	while #onLoad > 0 do
+		local fn = table.remove(onLoad, 1) :: () -> ()
+		local ok, err = pcall(fn)
+		if not ok then
+			warn(`[Galaxy] load callback failed: {err}`)
+		end
+	end
+	Galaxy.ready = true
+	print(`[Galaxy] running galaxy {id} (seed {seed})`)
+end
+
+-- Applies a fleet from another server: placed, moved or (view = nil) removed.
+function Galaxy.applyRemoteFleet(id: string, view: { [string]: any }?)
+	applyingRemote = true
+	local ok, err = pcall(function()
+		local f = Galaxy.fleets[id]
+		if not view then
+			if f then
+				Galaxy.remove(id)
+			end
+			return
+		end
+		if f then
+			local oldChunk = chunkOfFleet(f)
+			if (f.x ~= view.x or f.y ~= view.y) and Galaxy.free(view.x, view.y) then
+				Galaxy.setTile(f, view.x, view.y)
+			end
+			f.move = view.move
+			f.dest = view.dest
+			f.stepsTaken = 0
+			f.charges = view.charges or f.charges
+			f.name = view.name or f.name
+			f.remote = true
+			Galaxy.fleetChanged(f, oldChunk)
+			Galaxy.remoteMoved:fire(f)
+		elseif Galaxy.free(view.x, view.y) then
+			Galaxy.place({
+				id = id,
+				owner = view.owner,
+				name = view.name,
+				kind = view.kind,
+				x = view.x,
+				y = view.y,
+				move = view.move,
+				dest = view.dest,
+				charges = view.charges or { full = 0, fillingSince = 0 },
+				planet = view.planet,
+				remote = true,
+			})
+			local placed = Galaxy.fleets[id]
+			if placed then
+				Galaxy.remoteMoved:fire(placed)
+			end
+		end
+	end)
+	applyingRemote = false
+	if not ok then
+		warn(`[Galaxy] remote fleet {id}: {err}`)
+	end
+end
+
+-- Applies a planet's state from another server.
+function Galaxy.applyRemotePlanet(id: number, state: { [string]: any })
+	local s = Galaxy.planets[id]
+	if not s then
+		return
+	end
+	applyingRemote = true
+	for k, v in state do
+		(s :: any)[k] = v
+	end
+	Galaxy.planetChanged(id)
+	applyingRemote = false
+end
+
+-- Sets a moon's HP (nil = looted to nothing), tells every player and the other servers.
+function Galaxy.setMoonHp(id: number, hp: number?, goneAt: number?)
+	Galaxy.moonHp[id] = hp
+	Galaxy.moonGone[id] = if hp == nil then (goneAt or Galaxy.now()) else nil
+	Net.pushAll(NetDefs.PUSHES.moon, { id = id, hp = hp })
+	if not applyingRemote then
+		Galaxy.localChange:fire("moon", id)
+	end
+end
+
+-- Applies a moon from another server.
+function Galaxy.applyRemoteMoon(id: number, hp: number?, goneAt: number?)
+	applyingRemote = true
+	Galaxy.setMoonHp(id, hp, goneAt)
+	applyingRemote = false
+end
+
+-- The state of a fleet that other servers need to show and path around it.
+function Galaxy.shareFleet(f: MapFleet): { [string]: any }
+	return {
+		owner = f.owner,
+		name = f.name,
+		kind = f.kind,
+		x = f.x,
+		y = f.y,
+		move = f.move,
+		dest = f.dest,
+		charges = f.charges,
+		planet = f.planet,
+	}
+end
+
 -- Builds the map and fresh planet state for a seed.
 function Galaxy.load(seed: number)
+	table.clear(Galaxy.planets)
+	table.clear(Galaxy.moonHp)
+	table.clear(Galaxy.moonGone)
 	Galaxy.map = GalaxyRules.generate(seed)
 	Galaxy.idx = GalaxyRules.index(Galaxy.map)
 	local now = Galaxy.now()

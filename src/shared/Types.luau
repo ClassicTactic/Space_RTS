@@ -104,6 +104,7 @@ export type Profile = {
 	incomePerMin: Amounts?, -- from planets, worked out by the server on each settle
 	netPerMin: Amounts?, -- income minus upkeep (what the phone counts with between updates)
 	flags: { [string]: boolean }, -- one-off things already shown (reminders and the like)
+	galaxy: number?, -- the galaxy this player belongs to (galaxy directory id)
 }
 
 -- A timer that is never ticked: it stores when it started and how long it runs.
