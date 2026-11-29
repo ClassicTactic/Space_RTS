@@ -28,8 +28,8 @@ local T = Iso.TILE
 local CHUNK = World.CHUNK_TILES
 
 -- Ground colour per layer, darker on the rim and warmer toward the core.
+local BLACK_HOLE_GROUND = Color3.fromRGB(4, 2, 8)
 local LAYER_GROUND = {
-	[0] = Color3.fromRGB(4, 2, 8),
 	Color3.fromRGB(16, 20, 34),
 	Color3.fromRGB(18, 22, 40),
 	Color3.fromRGB(22, 24, 48),
@@ -119,7 +119,7 @@ local function buildChunk(ck: number)
 	local ground = part({
 		Size = Vector3.new(CHUNK * T, 0.4, CHUNK * T),
 		Position = Vector3.new(cx * CHUNK * T + CHUNK * T / 2, -0.3, cy * CHUNK * T + CHUNK * T / 2),
-		Color = LAYER_GROUND[layer] or LAYER_GROUND[1],
+		Color = if layer == 0 then BLACK_HOLE_GROUND else LAYER_GROUND[layer] or LAYER_GROUND[1],
 	}, folders.Ground)
 	table.insert(list, ground)
 	for _, id in State.idx.byChunk[ck] or {} do

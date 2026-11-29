@@ -11,7 +11,6 @@ local World = (require :: any)(Shared:WaitForChild("Config"):WaitForChild("World
 
 local Lib = script.Parent.Parent.Lib
 local Net = require(Lib.Net)
-local State = require(Lib.State)
 local Ui = require(Lib.Ui)
 local CameraRig = require(script.Parent.CameraRig)
 
