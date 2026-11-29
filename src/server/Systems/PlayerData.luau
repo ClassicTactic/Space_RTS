@@ -28,10 +28,25 @@ PlayerData.STORE = "SeedWarProfiles"
 PlayerData.AUTOSAVE = 60
 PlayerData.OFFLINE_IDLE = 90 -- seconds an offline player's profile stays loaded after use
 
+-- Whether a player is online on another server of the galaxy (GalaxyShare sets it). Their
+-- profile is locked there, so battles here use the shared snapshot and send the result over.
+PlayerData.elsewhere = function(_userId: number): boolean
+	return false
+end
+
+-- Decides whether a player plays on this server (the Router sets it). Returns false when
+-- the player is being sent to a server running their galaxy.
+PlayerData.route = nil :: ((player: Player, profile: any) -> boolean)?
+
 -- Fired with (userId) after a profile is ready on this server.
 PlayerData.loaded = Signal.new()
 -- Fired with (userId, events) when crafts or upgrades finish.
 PlayerData.settled = Signal.new()
+-- Fired with (userId) when this server lets go of a profile (saved and unlocked).
+PlayerData.released = Signal.new()
+-- Called before loading a profile from the store, so a server holding it can be asked to
+-- let go first (GalaxyShare sets it).
+PlayerData.beforeLoad = nil :: ((userId: number) -> ())?
 
 local profiles: { [number]: any } = {}
 local dirty: { [number]: boolean } = {} -- needs pushing to the phone
@@ -71,6 +86,10 @@ end
 -- Loads (and locks) a profile from the store. Returns the profile, nil for a new player,
 -- or false when it couldn't be loaded.
 local function loadFromStore(userId: number, name: string): any
+	local before = PlayerData.beforeLoad
+	if before then
+		before(userId)
+	end
 	local ok, data = Store.lockAndLoad(PlayerData.STORE, key(userId))
 	if not ok then
 		return false
@@ -95,6 +114,27 @@ function PlayerData.save(userId: number, release: boolean): boolean
 	return ok
 end
 
+-- Saves a profile, lets go of its lock and forgets it.
+local function drop(userId: number)
+	if profiles[userId] then
+		PlayerData.save(userId, true)
+		profiles[userId] = nil
+		dirty[userId] = nil
+		unsaved[userId] = nil
+		PlayerData.released:fire(userId)
+	end
+end
+
+-- Lets go of an offline player's profile so another server can load it. Returns false when
+-- the player is online here (their profile stays).
+function PlayerData.release(userId: number): boolean
+	if online[userId] then
+		return false
+	end
+	drop(userId)
+	return true
+end
+
 -- The profile of any player, loading it if they're offline (for battles and captures).
 -- Returns nil if it can't be loaded right now.
 function PlayerData.ensure(userId: number): any
@@ -103,7 +143,7 @@ function PlayerData.ensure(userId: number): any
 		lastUsed[userId] = os.clock()
 		return p
 	end
-	if userId <= 0 or loading[userId] then
+	if userId <= 0 or loading[userId] or PlayerData.elsewhere(userId) then
 		return nil
 	end
 	loading[userId] = true
@@ -286,6 +326,14 @@ local function onJoin(player: Player)
 	end
 	p.name = player.DisplayName
 	profiles[userId] = p
+	local route = PlayerData.route
+	if route and not route(player, p) then
+		-- Off to a server running their galaxy: save and let go of the lock first.
+		online[userId] = nil
+		drop(userId)
+		return
+	end
+	Galaxy.waitLoaded()
 	if isNew then
 		PlayerData.claimStartingPlanet(p)
 		-- New players' Fleet 1 starts with full fold charges, next to their planet.
@@ -305,12 +353,7 @@ end
 local function onLeave(player: Player)
 	local userId = player.UserId
 	online[userId] = nil
-	if profiles[userId] then
-		PlayerData.save(userId, true)
-		profiles[userId] = nil
-		dirty[userId] = nil
-		unsaved[userId] = nil
-	end
+	drop(userId)
 	-- Fleets stay on the map while their owner is away.
 end
 
@@ -382,10 +425,7 @@ function PlayerData.start()
 			task.wait(15)
 			for userId in table.clone(profiles) do
 				if not online[userId] and os.clock() - (lastUsed[userId] or 0) > PlayerData.OFFLINE_IDLE then
-					PlayerData.save(userId, true)
-					profiles[userId] = nil
-					dirty[userId] = nil
-					unsaved[userId] = nil
+					drop(userId)
 				end
 			end
 		end

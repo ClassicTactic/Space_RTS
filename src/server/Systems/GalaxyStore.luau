@@ -1,8 +1,8 @@
 --!strict
 -- Saves this galaxy's changes (planet owners, HP and output cuts, fleets on the map, broken
 -- moons) so a server restart picks up where it left off. The map itself comes from the seed.
--- Milestone 5 moves the live copy into MemoryStores shared by every server of the galaxy;
--- this snapshot stays as the backup.
+-- The live copy sits in MemoryStores shared by every server of the galaxy (GalaxyShare);
+-- this snapshot is the backup, written by the galaxy's leader server only.
 
 local Galaxy = require(script.Parent.Galaxy)
 local Store = require(script.Parent.Parent.Lib.Store)
@@ -13,8 +13,13 @@ GalaxyStore.order = 2 -- after Galaxy builds the map, before raiders spawn
 GalaxyStore.STORE = "SeedWarGalaxy"
 GalaxyStore.EVERY = 120
 
+-- Whether this server writes the snapshot. GalaxyShare sets it to its leader check.
+GalaxyStore.isLeader = function(): boolean
+	return true
+end
+
 local function key(): string
-	return `g_{Galaxy.map.seed}`
+	return `g_{Galaxy.id}_{Galaxy.map.seed}`
 end
 
 function GalaxyStore.snapshot(): { [string]: any }
@@ -41,7 +46,7 @@ function GalaxyStore.snapshot(): { [string]: any }
 	for _, m in Galaxy.map.moons do
 		local hp = Galaxy.moonHp[m.id]
 		if hp ~= m.maxHp then
-			moons[tostring(m.id)] = hp or 0
+			moons[tostring(m.id)] = if hp then hp else -(Galaxy.moonGone[m.id] or 0)
 		end
 	end
 	return { savedAt = Galaxy.now(), planets = planets, fleets = fleets, moons = moons }
@@ -79,23 +84,34 @@ function GalaxyStore.restore(data: { [string]: any })
 	for k, hp in data.moons or {} do
 		local id = tonumber(k)
 		if id then
-			Galaxy.moonHp[id] = if hp > 0 then hp else nil
+			if hp > 0 then
+				Galaxy.moonHp[id] = hp
+			else
+				Galaxy.moonHp[id] = nil
+				Galaxy.moonGone[id] = if hp < 0 then -hp else now
+			end
 		end
 	end
 end
 
 function GalaxyStore.save()
+	if not Galaxy.loaded or not GalaxyStore.isLeader() then
+		return
+	end
 	local data = GalaxyStore.snapshot()
 	Store.update(GalaxyStore.STORE, key(), function()
 		return data
 	end)
 end
 
-function GalaxyStore.init()
+-- Restores the last snapshot. GalaxyShare calls it when no other server holds the galaxy.
+function GalaxyStore.load(): boolean
 	local ok, data = Store.get(GalaxyStore.STORE, key())
 	if ok and type(data) == "table" then
 		GalaxyStore.restore(data)
+		return true
 	end
+	return false
 end
 
 function GalaxyStore.start()

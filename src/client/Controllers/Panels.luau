@@ -409,6 +409,8 @@ local function devSheet()
 	tool("Finish all timers now", "finish")
 	tool("Skip 1 hour", "skip", 3600)
 	tool("Skip 1 day", "skip", 86400)
+	tool("Load test: 200 bot fleets", "loadtest", 200)
+	tool("Stop the load test", "stoptest")
 end
 
 function Panels.init()

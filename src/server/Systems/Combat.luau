@@ -37,17 +37,45 @@ Combat.fought = Signal.new()
 -- Returns a release function, or nil and a reason when the fleets are busy elsewhere.
 Combat.lock = nil :: ((ids: { string }) -> ((() -> ())?, string?))?
 
+-- Players online on another server of the galaxy. GalaxyShare sets this: `fleet` gives a
+-- fleet as it fights from the shared snapshot, `info` the player's shared details (name,
+-- shield, guild, resources), and `send` passes a change to the server holding their profile,
+-- which applies it with Combat.applyRemote.
+Combat.remote = nil :: {
+	fleet: (userId: number, fleetId: string) -> any?,
+	info: (userId: number) -> any?,
+	send: (userId: number, msg: { [string]: any }) -> (),
+}?
+
+-- The remote hooks when this player's profile lives on another server, else nil.
+local function remoteFor(userId: number): any
+	local remote = Combat.remote
+	if remote and userId > 0 and not PlayerData.get(userId) and PlayerData.elsewhere(userId) then
+		return remote
+	end
+	return nil
+end
+
 local function sideName(f: any): string
 	if f.kind ~= "player" then
 		return f.name
 	end
 	local p = PlayerData.get(f.owner)
-	return if p then p.name else "A player"
+	if p then
+		return p.name
+	end
+	local remote = remoteFor(f.owner)
+	local info = remote and remote.info(f.owner)
+	return if info and info.name then info.name else "A player"
 end
 
 -- The fleet as it fights now (HP regenerated up to this moment).
 local function battleFleet(f: any, now: number): any?
 	if f.kind == "player" then
+		local remote = remoteFor(f.owner)
+		if remote then
+			return remote.fleet(f.owner, f.id)
+		end
 		local p = PlayerData.ensure(f.owner)
 		if not p or not p.fleets[f.id] then
 			return nil
@@ -74,6 +102,11 @@ local function countKinds(ships: { any }): { [string]: number }
 end
 
 local function sendReport(userId: number, report: { [string]: any })
+	local remote = remoteFor(userId)
+	if remote then
+		remote.send(userId, { kind = "report", report = report })
+		return
+	end
 	local p = PlayerData.ensure(userId)
 	if p then
 		ProfileRules.addToInbox(p, report)
@@ -88,6 +121,11 @@ end
 -- Every fleet folds together to one random spot, the player loses all planets and most
 -- resources, and gets a 3-hour shield.
 function Combat.seedDefeat(userId: number)
+	local remote = remoteFor(userId)
+	if remote then
+		remote.send(userId, { kind = "seedDefeat" })
+		return
+	end
 	local p = PlayerData.ensure(userId)
 	if not p then
 		return
@@ -175,7 +213,10 @@ function Combat.fight(attackers: { any }, defender: any): any?
 	-- Apply each side.
 	local function applySide(mapFleets: { any }, after: { any }, won: boolean)
 		local f1 = mapFleets[1]
-		if f1.kind == "player" then
+		local remote = if f1.kind == "player" then remoteFor(f1.owner) else nil
+		if remote then
+			remote.send(f1.owner, { kind = "battle", after = after, won = won, at = now })
+		elseif f1.kind == "player" then
 			local p = PlayerData.ensure(f1.owner)
 			if p then
 				local gone = ProfileRules.applyBattle(p, after, now)
@@ -209,7 +250,14 @@ function Combat.fight(attackers: { any }, defender: any): any?
 		local winner = PlayerData.get(lead.owner)
 		local limit = ProfileRules.captureLimit(result.a.fleets)
 		if winner then
-			if defender.kind == "player" then
+			local remote = if defender.kind == "player" then remoteFor(defender.owner) else nil
+			if remote then
+				local info = remote.info(defender.owner)
+				if info and info.resources then
+					loot = ProfileRules.takeFrom(info.resources, limit)
+					remote.send(defender.owner, { kind = "spend", amount = loot })
+				end
+			elseif defender.kind == "player" then
 				local loser = PlayerData.ensure(defender.owner)
 				if loser then
 					Economy.settle(loser, now)
@@ -285,7 +333,7 @@ local function onEngage(player: Player, fleetId: string, targetId: string)
 	if not p or not f or f.owner ~= player.UserId or f.kind ~= "player" then
 		Net.fail("That isn't your fleet")
 	end
-	if not target or target.owner == player.UserId then
+	if not target or target.owner == player.UserId or target.kind == "bot" then
 		Net.fail("Pick an enemy fleet")
 	end
 	if not Grid.edgeTouching(f.x, f.y, target.x, target.y) then
@@ -295,7 +343,19 @@ local function onEngage(player: Player, fleetId: string, targetId: string)
 	if not canAttackNow(p, fleetId, now) then
 		Net.fail("That fleet is cooling down after its last battle")
 	end
-	if target.kind == "player" then
+	local remote = if target.kind == "player" then remoteFor(target.owner) else nil
+	if remote then
+		local info = remote.info(target.owner)
+		if not info then
+			Net.fail("That player isn't reachable right now")
+		end
+		if (info.shieldUntil or 0) > now then
+			Net.fail("That player is protected by a shield")
+		end
+		if info.guild and info.guild == p.guild then
+			Net.fail("That's a guild mate")
+		end
+	elseif target.kind == "player" then
 		local tp = PlayerData.ensure(target.owner)
 		if not tp then
 			Net.fail("That player isn't reachable right now")
@@ -394,8 +454,7 @@ local function onRaidMoon(player: Player, fleetId: string, moonId: number)
 	if left <= 0 then
 		PvE.moonDestroyed(moonId)
 	else
-		Galaxy.moonHp[moonId] = left
-		Net.pushAll(NetDefs.PUSHES.moon, { id = moonId, hp = left })
+		Galaxy.setMoonHp(moonId, left)
 	end
 	sendReport(p.userId, {
 		kind = "moon",
@@ -408,6 +467,32 @@ local function onRaidMoon(player: Player, fleetId: string, moonId: number)
 		drops = drops,
 	})
 	return { loot = loot, drops = drops }
+end
+
+-- Applies a change sent by another server to a player whose profile is held here.
+function Combat.applyRemote(userId: number, msg: { [string]: any })
+	local p = PlayerData.get(userId)
+	if not p then
+		return
+	end
+	local now = Galaxy.now()
+	if msg.kind == "battle" then
+		local gone = ProfileRules.applyBattle(p, msg.after, msg.at or now)
+		for _, fid in gone do
+			Galaxy.remove(fid)
+		end
+		ProfileRules.count(p, if msg.won then "wins" else "losses")
+		PlayerData.changed(userId)
+	elseif msg.kind == "spend" then
+		Economy.settle(p, now)
+		local take = ProfileRules.takeFrom(p.resources, msg.amount)
+		ProfileRules.spend(p, take)
+		PlayerData.changed(userId)
+	elseif msg.kind == "report" then
+		sendReport(userId, msg.report)
+	elseif msg.kind == "seedDefeat" then
+		Combat.seedDefeat(userId)
+	end
 end
 
 function Combat.init()

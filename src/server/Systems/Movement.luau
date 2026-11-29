@@ -36,6 +36,8 @@ local function ownFleet(player: Player, fleetId: string): MapFleet
 	if not f or f.owner ~= player.UserId or f.kind ~= "player" then
 		Net.fail("That isn't your fleet")
 	end
+	-- The player is here now, so this server moves their fleets.
+	f.remote = nil
 	local check = Movement.canAct
 	if check then
 		local why = check(f :: MapFleet)
@@ -103,7 +105,45 @@ function Movement.fold(f: MapFleet, x: number, y: number, emergency: boolean): s
 	return nil
 end
 
+-- Fleets moved by another server: walk their tiles forward so paths here go around them,
+-- but leave re-pathing and arrival to the server that moves them.
+local function advanceRemote(f: MapFleet, now: number)
+	local m = f.move
+	if not m or not Galaxy.fleets[f.id] then
+		moving[f.id] = nil
+		return
+	end
+	local due = Path.stepsDone(m, now)
+	local taken = f.stepsTaken or 0
+	while taken < due do
+		local s = m.path[taken + 1]
+		local occupant = Galaxy.occupant(s[1], s[2])
+		if occupant and occupant.id ~= f.id then
+			break
+		end
+		Galaxy.setTile(f, s[1], s[2])
+		taken += 1
+	end
+	f.stepsTaken = taken
+	if taken >= #m.path then
+		moving[f.id] = nil
+	end
+end
+
+-- Starts following a fleet another server moves.
+function Movement.trackRemote(f: MapFleet)
+	if f.move then
+		moving[f.id] = f
+	else
+		moving[f.id] = nil
+	end
+end
+
 local function advance(f: MapFleet, now: number)
+	if f.remote then
+		advanceRemote(f, now)
+		return
+	end
 	local m = f.move
 	if not m then
 		moving[f.id] = nil
@@ -148,6 +188,7 @@ local function advance(f: MapFleet, now: number)
 end
 
 function Movement.init()
+	Galaxy.remoteMoved:connect(Movement.trackRemote)
 	Net.on("move", function(player: Player, fleetId: string, x: number, y: number)
 		local f = ownFleet(player, fleetId)
 		local why = Movement.go(f, x, y)

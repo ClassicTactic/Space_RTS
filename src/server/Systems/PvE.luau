@@ -8,18 +8,21 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Raiders = (require :: any)(Shared:WaitForChild("Rules"):WaitForChild("Raiders"))
 local Layers = (require :: any)(Shared:WaitForChild("Config"):WaitForChild("Layers"))
-local NetDefs = (require :: any)(Shared:WaitForChild("Net"))
 
 local Galaxy = require(script.Parent.Galaxy)
-local Net = require(script.Parent.Net)
 
 local PvE = {}
 
 PvE.MOON_RESPAWN = 60 * 60
 
+-- Whether this server respawns raiders and moons. GalaxyShare sets it to its leader check,
+-- so one server of the galaxy does it and shares the result.
+PvE.isLeader = function(): boolean
+	return true
+end
+
 local fleets: { [string]: any } = {} -- raider fleet id -> Types.Fleet (with damage taken)
 local backAt: { [number]: number } = {} -- planet id -> when its raiders return
-local moonBackAt: { [number]: number } = {}
 
 function PvE.raiderId(planetId: number): string
 	return `r{planetId}`
@@ -85,14 +88,10 @@ local function spawn(planetId: number): boolean
 end
 
 function PvE.moonDestroyed(moonId: number)
-	Galaxy.moonHp[moonId] = nil
-	moonBackAt[moonId] = Galaxy.now() + PvE.MOON_RESPAWN
-	Net.pushAll(NetDefs.PUSHES.moon, { id = moonId, hp = nil })
+	Galaxy.setMoonHp(moonId, nil)
 end
 
-function PvE.init() end
-
-function PvE.start()
+local function spawnAll()
 	-- Every neutral planet outside the starting band starts guarded.
 	for id, s in Galaxy.planets do
 		if s.raiders and s.owner == nil then
@@ -102,9 +101,19 @@ function PvE.start()
 			PvE.planetFreed(id)
 		end
 	end
+end
+
+function PvE.init()
+	Galaxy.whenLoaded(spawnAll)
+end
+
+function PvE.start()
 	task.spawn(function()
 		while true do
 			task.wait(15)
+			if not Galaxy.ready or not PvE.isLeader() then
+				continue
+			end
 			local now = Galaxy.now()
 			for planetId, at in backAt do
 				local s = Galaxy.planets[planetId]
@@ -115,12 +124,21 @@ function PvE.start()
 					Galaxy.planetChanged(planetId)
 				end
 			end
-			for moonId, at in moonBackAt do
-				if now >= at then
-					moonBackAt[moonId] = nil
-					local m = Galaxy.map.moons[moonId]
-					Galaxy.moonHp[moonId] = m.maxHp
-					Net.pushAll(NetDefs.PUSHES.moon, { id = moonId, hp = m.maxHp })
+			-- Planets freed on another server (or before a restart) get a respawn time here.
+			for planetId, s in Galaxy.planets do
+				if
+					s.owner == nil
+					and not s.raiders
+					and not backAt[planetId]
+					and not Galaxy.fleets[PvE.raiderId(planetId)]
+					and not Galaxy.planet(planetId).starting
+				then
+					backAt[planetId] = now + Raiders.RESPAWN
+				end
+			end
+			for moonId, goneAt in Galaxy.moonGone do
+				if now >= goneAt + PvE.MOON_RESPAWN then
+					Galaxy.setMoonHp(moonId, Galaxy.map.moons[moonId].maxHp)
 				end
 			end
 		end
