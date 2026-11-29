@@ -291,6 +291,69 @@ function Formation.stats(fleet: Fleet): FleetStats
 	return { front = front, problem = problem, flags = flags, capLimit = cap }
 end
 
+-- Finds a legal spot for `ship` in `fleet` (which must not contain it yet) and sets its x, y
+-- and rot. Secondary ships go as far forward as they can, main ships as far back, which
+-- matches the AUTO spots in the prototype. Returns false when nothing fits.
+function Formation.autoPlace(fleet: Fleet, ship: Ship): boolean
+	if Formation.spaces(fleet) + #Ships.DEFS[ship.kind].shape > Ships.FLEET_MAX_SPACES then
+		return false
+	end
+	local grid = Ships.FLEET_GRID
+	local forward = not Ships.DEFS[ship.kind].main
+	local trial: Fleet = { id = fleet.id, ships = table.clone(fleet.ships) }
+	table.insert(trial.ships, ship)
+	-- Rows from the middle outward, so formations grow evenly.
+	local rows = {}
+	local mid = (grid - 1) / 2
+	for y = 0, grid - 1 do
+		table.insert(rows, y)
+	end
+	table.sort(rows, function(a, b)
+		return math.abs(a - mid) < math.abs(b - mid)
+	end)
+	-- Secondary ships fill the current front column first and only push the front out when
+	-- nothing else fits; main ships fill from the back.
+	local front, back = -1, grid
+	for _, other in fleet.ships do
+		for _, v in Formation.shipTiles(other) do
+			front = math.max(front, v.x)
+			back = math.min(back, v.x)
+		end
+	end
+	local columns = {}
+	if front < 0 then
+		local start = if forward then grid // 2 else 0
+		for x = start, grid - 1 do
+			table.insert(columns, x)
+		end
+		for x = start - 1, 0, -1 do
+			table.insert(columns, x)
+		end
+	elseif forward then
+		for x = front, 0, -1 do
+			table.insert(columns, x)
+		end
+		for x = front + 1, grid - 1 do
+			table.insert(columns, x)
+		end
+	else
+		for x = 0, grid - 1 do
+			table.insert(columns, x)
+		end
+	end
+	for _, x in columns do
+		for _, y in rows do
+			for rot = 0, 3 do
+				ship.x, ship.y, ship.rot = x, y, rot
+				if Formation.problem(trial) == nil then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
 -- Max hull HP, including the seed ship's fleet health bonus when the seed ship is in this fleet.
 function Formation.maxHp(ship: Ship, fleet: Fleet?): number
 	local hp = Levels.stat(ship.kind, ship.level, "hp")

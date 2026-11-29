@@ -10,6 +10,7 @@ require("./Battle.spec")(Test)
 require("./Economy.spec")(Test)
 require("./Config.spec")(Test)
 require("./Map.spec")(Test)
+require("./Profile.spec")(Test)
 
 if Test.summary() > 0 then
 	process.exit(1)
