@@ -21,6 +21,27 @@ Net.ACTIONS = {
 	move = { "id", "int", "int" }, -- fleet, x, y
 	fold = { "id", "int", "int" },
 	stop = { "id" },
+
+	-- Milestone 3: fleets and fighting
+	craft = { "id", "id" }, -- crafter ship, ship kind
+	cancelCraft = { "id", "int" }, -- crafter ship, queue position
+	upgrade = { "id" },
+	cancelUpgrade = { "id" },
+	upgradeAll = { "id", "id" }, -- fleet, ship kind
+	setAura = { "id", "int", "id" }, -- ship, hull, aura type
+	auraUpgrade = { "id", "int" },
+	speedUp = { "id", "id", "int?", "num" }, -- target ("ship" | "hull" | "queue"), id, hull, minutes
+	useShield = { "num" },
+	moveShip = { "id", "id?" }, -- ship, fleet (nil = ship inventory)
+	split = { "id" }, -- main ship to lead the new fleet
+	setFormation = { "id", "table" }, -- fleet, { [shipId] = { x, y, rot } }
+	setAutofill = { "id", "bool" },
+	savePreset = { "int", "id" },
+	loadPreset = { "int", "id" },
+	engage = { "id", "id" }, -- my fleet, enemy fleet
+	attackPlanet = { "id", "int" },
+	stopAttack = { "id" },
+	raidMoon = { "id", "int" },
 } :: { [string]: { string } }
 
 -- Push kinds.
@@ -30,6 +51,8 @@ Net.PUSHES = {
 	planet = "planet", -- a planet's owner, HP or output cut changed
 	profile = "profile", -- the player's own data changed
 	toast = "toast", -- a short message to show on screen
+	report = "report", -- a battle report
+	moon = "moon", -- a moon's HP changed (nil HP = destroyed)
 }
 
 -- Rate limit for requests: a bucket of 30 that refills 15 per second.
