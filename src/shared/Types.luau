@@ -109,6 +109,9 @@ export type Profile = {
 	blocked: { [string]: string }, -- user id -> name; their transmissions never arrive
 	receivedAt: number, -- last guild resource transfer received
 	accolades: { string },
+	loyalty: { lastDay: number, streak: number }, -- daily loyalty rewards
+	purchases: { string }, -- recent Robux purchase ids, so a receipt is never granted twice
+	deleteAt: number, -- account deletion requested: wiped at this time (0 = not requested)
 }
 
 -- A timer that is never ticked: it stores when it started and how long it runs.

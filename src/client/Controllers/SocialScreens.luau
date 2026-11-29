@@ -605,6 +605,9 @@ local function forSelection(sel: any): { { any } }
 	return out
 end
 
+-- Other screens (support tickets) use the same form sheet.
+SocialScreens.openForm = openForm
+
 function SocialScreens.init()
 	Panels.sheets.form = formSheet
 	Panels.sheets.profile = profileSheet

@@ -142,6 +142,16 @@ local function drop(userId: number)
 	end
 end
 
+-- Deletes a player's saved profile for good and forgets it here without saving it again.
+function PlayerData.erase(userId: number): boolean
+	profiles[userId] = nil
+	dirty[userId] = nil
+	unsaved[userId] = nil
+	local ok = Store.remove(PlayerData.STORE, key(userId))
+	PlayerData.released:fire(userId)
+	return ok
+end
+
 -- Lets go of an offline player's profile so another server can load it. Returns false when
 -- the player is online here (their profile stays).
 function PlayerData.release(userId: number): boolean

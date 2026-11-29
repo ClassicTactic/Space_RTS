@@ -148,6 +148,25 @@ function Store.saveLocked(name: string, key: string, data: any, release: boolean
 	return ok and not lost
 end
 
+-- Deletes a record for good (account deletion).
+function Store.remove(name: string, key: string): boolean
+	local ds = storeFor(name)
+	if not ds then
+		local bucket = memory[name]
+		if bucket then
+			bucket[key] = nil
+		end
+		return true
+	end
+	local ok, err = pcall(function()
+		(ds :: DataStore):RemoveAsync(key)
+	end)
+	if not ok then
+		warn(`[Store] {name}/{key} delete failed: {err}`)
+	end
+	return ok
+end
+
 function Store.isMemoryOnly(): boolean
 	return memoryOnly
 end

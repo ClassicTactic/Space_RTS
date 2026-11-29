@@ -26,7 +26,7 @@ local Hud = {}
 -- Extra buttons other controllers add to the selection panel: (selection) -> { {text, fn} }.
 Hud.extraActions = {} :: { (any) -> { { any } } }
 -- The row of quick buttons at the top right, so other controllers can add theirs.
-Hud.topBar = nil :: Frame?
+Hud.topBar = nil :: ScrollingFrame?
 
 local gui: ScreenGui
 local coords: TextLabel
@@ -224,10 +224,17 @@ local function build()
 		"",
 		{ Size = UDim2.new(0.4, 0, 1, 0), MaxText = 18, TextStrokeTransparency = 0.5, Parent = top }
 	)
-	local quick = Ui.make("Frame", {
+	-- Scrolls sideways when the buttons don't fit (small phones).
+	local quick = Ui.make("ScrollingFrame", {
 		Size = UDim2.new(0.6, 0, 1, 0),
 		Position = UDim2.fromScale(0.4, 0),
 		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollingDirection = Enum.ScrollingDirection.X,
+		AutomaticCanvasSize = Enum.AutomaticSize.X,
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		ScrollBarThickness = 0,
+		ElasticBehavior = Enum.ElasticBehavior.Never,
 		Parent = top,
 	}, {
 		Ui.make("UIListLayout", {
