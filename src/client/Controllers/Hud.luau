@@ -76,9 +76,13 @@ local function describe(sel: any): (string, string)
 		if not f then
 			return "Fleet", "Out of sight"
 		end
-		local who = if f.kind ~= "player"
-			then "Raiders"
+		local mine = State.profile and State.profile.guild
+		local who = if f.kind == "bot"
+			then "Test bot"
+			elseif f.kind ~= "player" then "Raiders"
 			elseif f.owner == State.userId then "Yours"
+			elseif mine and f.guild == mine then `Guild mate [{f.tag or ""}]`
+			elseif f.tag then `Guild [{f.tag}]`
 			else "Another player"
 		local lines = { `{who} · tile {f.x}, {f.y}` }
 		if f.owner == State.userId then

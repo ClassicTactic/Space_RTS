@@ -49,21 +49,30 @@ local function distToBlock(planet: any, x: number, y: number): number
 	return math.max(dx, dy)
 end
 
--- Whether one player (or guild) holds every contact tile of a planet.
-function Capture.encircledBy(planetId: number): number?
-	local holder: number? = nil
+-- Who holds every contact tile of a planet: "u<userId>" for one player, "g<guildId>" for
+-- members of one guild, or nil when the ring isn't closed.
+function Capture.encircledBy(planetId: number): string?
+	local player: number? = nil
+	local guild: string? = nil
+	local samePlayer, sameGuild = true, true
 	for _, t in Galaxy.contactTiles(planetId) do
 		local f = Galaxy.occupant(t[1], t[2])
 		if not f or f.kind ~= "player" then
 			return nil
 		end
-		if holder == nil then
-			holder = f.owner
-		elseif holder ~= f.owner then
-			return nil
+		if player == nil then
+			player = f.owner
+			guild = f.guild
 		end
+		samePlayer = samePlayer and f.owner == player
+		sameGuild = sameGuild and guild ~= nil and f.guild == guild
 	end
-	return holder
+	if samePlayer and player then
+		return `u{player}`
+	elseif sameGuild and guild then
+		return `g{guild}`
+	end
+	return nil
 end
 
 local function fleetHasSeedOnContact(userId: number, planetId: number): boolean
@@ -213,7 +222,11 @@ local function tick()
 				-- An encircled planet only takes damage from fleets in the ring.
 				local ringHolder = Capture.encircledBy(siege.planet)
 				local dps, bombs, harassBonus, refineries = siegePower(p, fid, onContact, now)
-				if ringHolder and ringHolder ~= siege.owner then
+				if
+					ringHolder
+					and ringHolder ~= `u{siege.owner}`
+					and not (p.guild and ringHolder == `g{p.guild}`)
+				then
 					dps = 0
 				end
 				if dps > 0 then

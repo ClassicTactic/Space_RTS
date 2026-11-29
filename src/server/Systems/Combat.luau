@@ -47,6 +47,9 @@ Combat.remote = nil :: {
 	send: (userId: number, msg: { [string]: any }) -> (),
 }?
 
+-- Guilds set this to apply a guild change (joined, left, kicked) sent from another server.
+Combat.guildChanged = nil :: ((userId: number, msg: { [string]: any }) -> ())?
+
 -- The remote hooks when this player's profile lives on another server, else nil.
 local function remoteFor(userId: number): any
 	local remote = Combat.remote
@@ -108,6 +111,9 @@ local function sendReport(userId: number, report: { [string]: any })
 		return
 	end
 	local p = PlayerData.ensure(userId)
+	if p and report.fromId and p.blocked and p.blocked[tostring(report.fromId)] then
+		return -- they blocked the sender
+	end
 	if p then
 		ProfileRules.addToInbox(p, report)
 		PlayerData.changed(userId)
@@ -116,6 +122,11 @@ local function sendReport(userId: number, report: { [string]: any })
 	if player then
 		Net.push(player, NetDefs.PUSHES.report, report)
 	end
+end
+
+-- Delivers a report or transmission to a player wherever their profile is held.
+function Combat.deliver(userId: number, entry: { [string]: any })
+	sendReport(userId, entry)
 end
 
 -- Every fleet folds together to one random spot, the player loses all planets and most
@@ -492,6 +503,19 @@ function Combat.applyRemote(userId: number, msg: { [string]: any })
 		sendReport(userId, msg.report)
 	elseif msg.kind == "seedDefeat" then
 		Combat.seedDefeat(userId)
+	elseif msg.kind == "gain" then
+		Economy.settle(p, now)
+		ProfileRules.gain(p, msg.amount)
+		p.receivedAt = now
+		PlayerData.changed(userId)
+		if msg.note then
+			PlayerData.toast(userId, msg.note)
+		end
+	elseif msg.kind == "guild" then
+		local hook = Combat.guildChanged
+		if hook then
+			hook(userId, msg)
+		end
 	end
 end
 
