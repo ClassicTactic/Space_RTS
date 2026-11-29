@@ -463,7 +463,14 @@ function refresh()
 	)
 end
 
+-- Lets the tutorial know the fleet screen was opened (set by TutorialCard's owner).
+FleetScreen.opened = nil :: (() -> ())?
+
 function FleetScreen.open(fid: string?)
+	local hook = FleetScreen.opened
+	if hook then
+		hook()
+	end
 	fleetId = fid
 	selectedShip = nil
 	table.clear(draft)

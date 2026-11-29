@@ -97,6 +97,9 @@ function PvE.start()
 	for id, s in Galaxy.planets do
 		if s.raiders and s.owner == nil then
 			spawn(id)
+		elseif s.owner == nil and not Galaxy.planet(id).starting then
+			-- Beaten before a restart: they come back after the usual wait.
+			PvE.planetFreed(id)
 		end
 	end
 	task.spawn(function()

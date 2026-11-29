@@ -25,6 +25,7 @@ local Galaxy = require(script.Parent.Galaxy)
 local Movement = require(script.Parent.Movement)
 local PlayerData = require(script.Parent.PlayerData)
 local PvE = require(script.Parent.PvE)
+local Economy = require(script.Parent.Economy)
 
 local Combat = {}
 
@@ -47,7 +48,7 @@ end
 -- The fleet as it fights now (HP regenerated up to this moment).
 local function battleFleet(f: any, now: number): any?
 	if f.kind == "player" then
-		local p = PlayerData.get(f.owner)
+		local p = PlayerData.ensure(f.owner)
 		if not p or not p.fleets[f.id] then
 			return nil
 		end
@@ -73,7 +74,7 @@ local function countKinds(ships: { any }): { [string]: number }
 end
 
 local function sendReport(userId: number, report: { [string]: any })
-	local p = PlayerData.get(userId)
+	local p = PlayerData.ensure(userId)
 	if p then
 		ProfileRules.addToInbox(p, report)
 		PlayerData.changed(userId)
@@ -87,7 +88,7 @@ end
 -- Every fleet folds together to one random spot, the player loses all planets and most
 -- resources, and gets a 3-hour shield.
 function Combat.seedDefeat(userId: number)
-	local p = PlayerData.get(userId)
+	local p = PlayerData.ensure(userId)
 	if not p then
 		return
 	end
@@ -175,7 +176,7 @@ function Combat.fight(attackers: { any }, defender: any): any?
 	local function applySide(mapFleets: { any }, after: { any }, won: boolean)
 		local f1 = mapFleets[1]
 		if f1.kind == "player" then
-			local p = PlayerData.get(f1.owner)
+			local p = PlayerData.ensure(f1.owner)
 			if p then
 				local gone = ProfileRules.applyBattle(p, after, now)
 				for _, fid in gone do
@@ -209,8 +210,9 @@ function Combat.fight(attackers: { any }, defender: any): any?
 		local limit = ProfileRules.captureLimit(result.a.fleets)
 		if winner then
 			if defender.kind == "player" then
-				local loser = PlayerData.get(defender.owner)
+				local loser = PlayerData.ensure(defender.owner)
 				if loser then
+					Economy.settle(loser, now)
 					loot = ProfileRules.takeFrom(loser.resources, limit)
 					ProfileRules.spend(loser, loot)
 					PlayerData.changed(loser.userId)
@@ -294,7 +296,7 @@ local function onEngage(player: Player, fleetId: string, targetId: string)
 		Net.fail("That fleet is cooling down after its last battle")
 	end
 	if target.kind == "player" then
-		local tp = PlayerData.get(target.owner)
+		local tp = PlayerData.ensure(target.owner)
 		if not tp then
 			Net.fail("That player isn't reachable right now")
 		end

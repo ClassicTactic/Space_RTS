@@ -54,6 +54,8 @@ export type PlanetState = {
 
 local Galaxy = {}
 
+Galaxy.order = 1
+
 Galaxy.DEFAULT_SEED = 20261129
 
 Galaxy.map = nil :: any
@@ -377,7 +379,7 @@ function Galaxy.load(seed: number)
 			hpAt = now,
 			harass = 0,
 			harassAt = now,
-			lastHitAt = -math.huge,
+			lastHitAt = 0,
 			raiders = not p.starting,
 		}
 	end

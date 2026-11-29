@@ -15,6 +15,7 @@ local Net = require(script.Parent.Net)
 local Galaxy = require(script.Parent.Galaxy)
 local Movement = require(script.Parent.Movement)
 local PlayerData = require(script.Parent.PlayerData)
+local Economy = require(script.Parent.Economy)
 
 local Fleets = {}
 
@@ -31,6 +32,7 @@ local function apply(player: Player, fn: (p: any, now: number) -> string?): bool
 	local p = profileOf(player)
 	local now = Galaxy.now()
 	ProfileRules.settle(p, now)
+	Economy.settle(p, now)
 	local err = fn(p, now)
 	if err then
 		Net.fail(err)

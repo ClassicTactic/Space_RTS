@@ -28,6 +28,9 @@ local sheetTitle: TextLabel
 local sheetBody: ScrollingFrame
 local popup: Frame
 local popupText: TextLabel
+local confirmBox: Frame
+local confirmText: TextLabel
+local confirmYes: (() -> ())? = nil
 
 -- Hooks: other controllers add their own sheets (guild, settings, store...).
 Panels.sheets = {} :: { [string]: (body: ScrollingFrame) -> () }
@@ -133,7 +136,14 @@ function Panels.describeReport(r: any): (string, string)
 	return r.title or "Message", r.text or ""
 end
 
+-- Called when a sheet opens (the tutorial listens for the inbox).
+Panels.sheetOpened = nil :: ((name: string) -> ())?
+
 local function showSheet(name: string, title: string)
+	local hook = Panels.sheetOpened
+	if hook and openSheet ~= name then
+		hook(name)
+	end
 	openSheet = name
 	sheetTitle.Text = title
 	sheet.Visible = true
@@ -144,6 +154,27 @@ local function showSheet(name: string, title: string)
 	end
 	local layout = sheetBody:FindFirstChildOfClass("UIListLayout") :: UIListLayout
 	sheetBody.CanvasSize = UDim2.fromOffset(0, layout.AbsoluteContentSize.Y + 16)
+end
+
+-- Asks before doing something the player might regret; runs `onYes` if they agree.
+function Panels.confirm(text: string, onYes: () -> ())
+	confirmText.Text = text
+	confirmYes = onYes
+	confirmBox.Visible = true
+end
+
+-- Before a hostile move under the new player shield: explain that it drops the shield and
+-- starts upkeep (GDD: a pop-up reminds the player about upkeep before they drop it).
+function Panels.beforeHostile(onYes: () -> ())
+	local p = State.profile
+	if p and p.shieldUntil > State.now() then
+		local extra = if p.shieldKind == "new"
+			then " Upkeep starts too, so make sure your planets cover it."
+			else ""
+		Panels.confirm(`Attacking drops your shield.{extra} Go ahead?`, onYes)
+	else
+		onYes()
+	end
 end
 
 function Panels.open(name: string, title: string)
@@ -317,12 +348,74 @@ local function build()
 		Parent = popup,
 	}
 	Ui.button("OK", closePopup, okProps)
+
+	confirmBox = Ui.make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.45),
+		Size = UDim2.new(0.9, 0, 0, 170),
+		BackgroundColor3 = Ui.COLORS.panelLight,
+		Visible = false,
+		ZIndex = 9,
+		Parent = gui,
+	}, { Ui.corner(12), Ui.pad(12), Ui.make("UISizeConstraint", { MaxSize = Vector2.new(480, 200) }) })
+	confirmText = Ui.label("", {
+		Size = UDim2.new(1, 0, 1, -50),
+		TextWrapped = true,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		MaxText = 16,
+		ZIndex = 9,
+		Parent = confirmBox,
+	})
+	local function yes()
+		confirmBox.Visible = false
+		local fn = confirmYes
+		confirmYes = nil
+		if fn then
+			fn()
+		end
+	end
+	local function no()
+		confirmBox.Visible = false
+		confirmYes = nil
+	end
+	local yesProps = {
+		Size = UDim2.new(0.45, 0, 0, 40),
+		Position = UDim2.new(0.55, 0, 1, -40),
+		ZIndex = 9,
+		Parent = confirmBox,
+	}
+	local noProps = {
+		Size = UDim2.new(0.45, 0, 0, 40),
+		Position = UDim2.new(0, 0, 1, -40),
+		ZIndex = 9,
+		Parent = confirmBox,
+	}
+	Ui.button("Go ahead", yes, yesProps)
+	Ui.button("Cancel", no, noProps)
+end
+
+local function devSheet()
+	line("Test place tools. Only you can see these, and never in the live game.", Ui.COLORS.dim, 40)
+	local function tool(label: string, name: string, amount: number?)
+		local r = buttonRow()
+		Ui.button(label, function()
+			task.spawn(function()
+				local ok, err = Net.request("dev", name, amount)
+				State.say(if ok then "Done" else err)
+			end)
+		end, { Size = UDim2.new(0, 220, 1, 0), Parent = r })
+	end
+	tool("+100k of every resource", "resources")
+	tool("Finish all timers now", "finish")
+	tool("Skip 1 hour", "skip", 3600)
+	tool("Skip 1 day", "skip", 86400)
 end
 
 function Panels.init()
 	build()
 	Panels.sheets.items = itemsSheet
 	Panels.sheets.inbox = inboxSheet
+	Panels.sheets.dev = devSheet
 	Net.on(Net.PUSHES.report, showPopup)
 	Net.on(Net.PUSHES.moon, function(data)
 		State.moons[data.id] = data.hp
@@ -355,6 +448,11 @@ function Panels.start()
 		Ui.button("Inbox", function()
 			showSheet("inbox", "Inbox")
 		end, { Size = UDim2.new(0, 64, 1, 0), LayoutOrder = 3, Parent = top })
+		if Players.LocalPlayer:GetAttribute("SeedWarDev") then
+			Ui.button("Test", function()
+				showSheet("dev", "Test tools")
+			end, { Size = UDim2.new(0, 56, 1, 0), LayoutOrder = 20, Parent = top })
+		end
 	end
 	while true do
 		local res = Panels.resourcesNow()
@@ -364,7 +462,10 @@ function Panels.start()
 		local p = State.profile
 		if p then
 			local left = p.shieldUntil - State.now()
-			shieldLabel.Text = if left > 0 then `Shield: {Ui.duration(left)}` else ""
+			local paused = p.shieldKind == "new" and left > 0
+			shieldLabel.Text = if left > 0
+				then `Shield: {Ui.duration(left)}` .. (if paused then " · upkeep paused" else "")
+				else ""
 		end
 		task.wait(0.5)
 	end

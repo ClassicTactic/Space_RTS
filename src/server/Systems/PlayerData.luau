@@ -2,7 +2,10 @@
 -- Each player's profile while they're on this server: what they own, and their fleets on the
 -- map. New players get a starting planet and Fleet 1. Profiles settle their timers every
 -- second (finished crafts and upgrades) and changes are pushed to the phone.
--- Milestone 4 adds saving to DataStores.
+--
+-- Saving: profiles live in a DataStore with a session lock (Lib/Store), saved every minute
+-- when changed, when the player leaves and when the server shuts down. A player who is
+-- offline can still be attacked: their profile is loaded for the battle and saved after.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -16,10 +19,14 @@ local Signal = (require :: any)(Shared:WaitForChild("Signal"))
 
 local Net = require(script.Parent.Net)
 local Galaxy = require(script.Parent.Galaxy)
+local Store = require(script.Parent.Parent.Lib.Store)
 
 local PlayerData = {}
 
-PlayerData.VERSION = "0.3.0 (milestone 3)"
+PlayerData.VERSION = "0.4.0 (milestone 4)"
+PlayerData.STORE = "SeedWarProfiles"
+PlayerData.AUTOSAVE = 60
+PlayerData.OFFLINE_IDLE = 90 -- seconds an offline player's profile stays loaded after use
 
 -- Fired with (userId) after a profile is ready on this server.
 PlayerData.loaded = Signal.new()
@@ -27,11 +34,15 @@ PlayerData.loaded = Signal.new()
 PlayerData.settled = Signal.new()
 
 local profiles: { [number]: any } = {}
-local dirty: { [number]: boolean } = {}
+local dirty: { [number]: boolean } = {} -- needs pushing to the phone
+local unsaved: { [number]: boolean } = {} -- needs saving
+local online: { [number]: boolean } = {}
+local lastUsed: { [number]: number } = {}
+local loading: { [number]: boolean } = {}
 
--- Hooks later milestones fill in: loading and saving profiles.
-PlayerData.loadProfile = nil :: ((userId: number) -> any)?
-PlayerData.saveProfile = nil :: ((profile: any) -> ())?
+local function key(userId: number): string
+	return `p_{userId}`
+end
 
 function PlayerData.get(userId: number): any
 	return profiles[userId]
@@ -44,6 +55,72 @@ end
 -- Mark a profile changed: its owner gets a fresh copy shortly, and it will be saved.
 function PlayerData.changed(userId: number)
 	dirty[userId] = true
+	unsaved[userId] = true
+	lastUsed[userId] = os.clock()
+end
+
+-- Marks a profile for the next save without pushing it to the phone.
+function PlayerData.touch(userId: number)
+	unsaved[userId] = true
+end
+
+function PlayerData.isOnline(userId: number): boolean
+	return online[userId] == true
+end
+
+-- Loads (and locks) a profile from the store. Returns the profile, nil for a new player,
+-- or false when it couldn't be loaded.
+local function loadFromStore(userId: number, name: string): any
+	local ok, data = Store.lockAndLoad(PlayerData.STORE, key(userId))
+	if not ok then
+		return false
+	end
+	if data == nil then
+		return nil
+	end
+	return ProfileRules.migrate(data, userId, name, Galaxy.now())
+end
+
+function PlayerData.save(userId: number, release: boolean): boolean
+	local p = profiles[userId]
+	if not p then
+		return true
+	end
+	PlayerData.recordPositions(p)
+	unsaved[userId] = nil
+	local ok = Store.saveLocked(PlayerData.STORE, key(userId), p, release)
+	if not ok then
+		warn(`[PlayerData] lost the save lock for {userId}`)
+	end
+	return ok
+end
+
+-- The profile of any player, loading it if they're offline (for battles and captures).
+-- Returns nil if it can't be loaded right now.
+function PlayerData.ensure(userId: number): any
+	local p = profiles[userId]
+	if p then
+		lastUsed[userId] = os.clock()
+		return p
+	end
+	if userId <= 0 or loading[userId] then
+		return nil
+	end
+	loading[userId] = true
+	local loaded = loadFromStore(userId, "Commander")
+	loading[userId] = nil
+	if loaded == false or loaded == nil then
+		return nil
+	end
+	if profiles[userId] then
+		return profiles[userId]
+	end
+	profiles[userId] = loaded
+	lastUsed[userId] = os.clock()
+	PlayerData.reconcilePlanets(loaded)
+	ProfileRules.settle(loaded, Galaxy.now())
+	PlayerData.loaded:fire(userId)
+	return loaded
 end
 
 function PlayerData.push(userId: number)
@@ -63,12 +140,19 @@ end
 
 -- A free starting planet, picked at random so new players spread around the rim.
 function PlayerData.claimStartingPlanet(p: any): number?
-	local free = {}
+	-- GDD: new players start on an outer rim Carbon specialist when one is free.
+	local free, carbon = {}, {}
 	for id, s in Galaxy.planets do
 		local planet = Galaxy.planet(id)
 		if planet.starting and s.owner == nil then
 			table.insert(free, id)
+			if planet.specialty == 4 then
+				table.insert(carbon, id)
+			end
 		end
+	end
+	if #carbon > 0 then
+		free = carbon
 	end
 	if #free == 0 then
 		return nil
@@ -146,6 +230,16 @@ function PlayerData.syncFleets(p: any)
 	end
 end
 
+-- Drops planets the player no longer holds (lost while they were offline).
+function PlayerData.reconcilePlanets(p: any)
+	for i = #p.planets, 1, -1 do
+		local s = Galaxy.planets[p.planets[i]]
+		if not s or s.owner ~= p.userId then
+			table.remove(p.planets, i)
+		end
+	end
+end
+
 -- Copies map positions back into the profile (before saving).
 function PlayerData.recordPositions(p: any)
 	for fid, info in p.fleets do
@@ -158,54 +252,65 @@ function PlayerData.recordPositions(p: any)
 end
 
 local function onJoin(player: Player)
-	if profiles[player.UserId] then
+	local userId = player.UserId
+	online[userId] = true
+	if profiles[userId] then
+		-- Already loaded (they were attacked while offline, or rejoined quickly).
+		profiles[userId].name = player.DisplayName
+		PlayerData.changed(userId)
 		return
 	end
+	while loading[userId] do
+		task.wait(0.2)
+	end
 	local now = Galaxy.now()
-	local loader = PlayerData.loadProfile
-	local p = if loader then loader(player.UserId) else nil
+	local p = profiles[userId] or loadFromStore(userId, player.DisplayName)
 	if p == false then
+		online[userId] = nil
 		player:Kick("Your save couldn't be loaded. Please try again in a minute.")
 		return
 	end
 	if not player.Parent then
+		-- Left while loading: let go of the lock.
+		if p then
+			profiles[userId] = p
+			PlayerData.save(userId, true)
+			profiles[userId] = nil
+		end
+		online[userId] = nil
 		return
 	end
 	local isNew = p == nil
 	if not p then
-		p = ProfileRules.new(player.UserId, player.DisplayName, now)
+		p = ProfileRules.new(userId, player.DisplayName, now)
 	end
 	p.name = player.DisplayName
-	profiles[player.UserId] = p
-	if isNew or #p.planets == 0 and next(p.fleets) == nil then
-		PlayerData.claimStartingPlanet(p)
-	end
-	-- New players' Fleet 1 starts with full fold charges.
+	profiles[userId] = p
 	if isNew then
+		PlayerData.claimStartingPlanet(p)
+		-- New players' Fleet 1 starts with full fold charges, next to their planet.
 		for _, info in p.fleets do
 			info.charges = { full = World.FOLD_CHARGES, fillingSince = now }
 			local rx, ry = rallyTile(p)
 			info.x, info.y = Galaxy.freeTileNear(rx, ry, 40)
 		end
 	end
+	PlayerData.reconcilePlanets(p)
 	ProfileRules.settle(p, now)
 	PlayerData.syncFleets(p)
-	PlayerData.changed(p.userId)
-	PlayerData.loaded:fire(p.userId)
+	PlayerData.changed(userId)
+	PlayerData.loaded:fire(userId)
 end
 
 local function onLeave(player: Player)
-	local p = profiles[player.UserId]
-	if not p then
-		return
+	local userId = player.UserId
+	online[userId] = nil
+	if profiles[userId] then
+		PlayerData.save(userId, true)
+		profiles[userId] = nil
+		dirty[userId] = nil
+		unsaved[userId] = nil
 	end
-	PlayerData.recordPositions(p)
-	local saver = PlayerData.saveProfile
-	if saver then
-		saver(p)
-	end
-	profiles[player.UserId] = nil
-	dirty[player.UserId] = nil
 	-- Fleets stay on the map while their owner is away.
 end
 
@@ -246,6 +351,45 @@ end
 function PlayerData.start()
 	Players.PlayerAdded:Connect(onJoin)
 	Players.PlayerRemoving:Connect(onLeave)
+	game:BindToClose(function()
+		local pending = 0
+		for userId in profiles do
+			pending += 1
+			task.spawn(function()
+				PlayerData.save(userId, true)
+				pending -= 1
+			end)
+		end
+		local waited = 0
+		while pending > 0 and waited < 25 do
+			task.wait(0.5)
+			waited += 0.5
+		end
+	end)
+	-- Autosave changed profiles, and let go of offline players' profiles once idle.
+	task.spawn(function()
+		while true do
+			task.wait(PlayerData.AUTOSAVE)
+			for userId in table.clone(unsaved) do
+				if profiles[userId] then
+					PlayerData.save(userId, false)
+				end
+			end
+		end
+	end)
+	task.spawn(function()
+		while true do
+			task.wait(15)
+			for userId in table.clone(profiles) do
+				if not online[userId] and os.clock() - (lastUsed[userId] or 0) > PlayerData.OFFLINE_IDLE then
+					PlayerData.save(userId, true)
+					profiles[userId] = nil
+					dirty[userId] = nil
+					unsaved[userId] = nil
+				end
+			end
+		end
+	end)
 	for _, player in Players:GetPlayers() do
 		task.spawn(onJoin, player)
 	end
