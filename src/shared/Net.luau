@@ -66,6 +66,14 @@ Net.ACTIONS = {
 	guildBroadcast = { "str", "text" },
 	guildOpen = { "bool" },
 	transport = { "id", "id", "ints" }, -- my fleet, their fleet, { flux, struct, sil, carb }
+	-- Milestone 7: store, loyalty and support.
+	store = {},
+	claimLoyalty = {},
+	ticket = { "id", "table", "str?" }, -- type, answers in order, device
+	requestDelete = {},
+	cancelDelete = {},
+	tickets = {}, -- admins: recent open tickets
+	replyTicket = { "id", "text" },
 	dev = { "id", "num?" }, -- test place tools: "resources", "finish", "skip" (seconds)
 } :: { [string]: { string } }
 

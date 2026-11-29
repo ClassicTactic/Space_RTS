@@ -30,6 +30,7 @@ local Combat = require(script.Parent.Combat)
 local Capture = require(script.Parent.Capture)
 local Economy = require(script.Parent.Economy)
 local Social = require(script.Parent.Social)
+local Notify = require(script.Parent.Notify)
 local Store = require(script.Parent.Parent.Lib.Store)
 local Filter = require(script.Parent.Parent.Lib.Filter)
 
@@ -612,7 +613,11 @@ local function onChat(player: Player, text: string)
 	for _, name in SocialRules.mentions(filtered :: string) do
 		for k, member in rec.members do
 			if string.lower(member.name) == string.lower(name) then
-				PlayerData.toast(tonumber(k) :: number, `{p.name} mentioned you in guild chat`)
+				local id = tonumber(k) :: number
+				PlayerData.toast(id, `{p.name} mentioned you in guild chat`)
+				if not PlayerData.isOnline(id) and not PlayerData.elsewhere(id) then
+					Notify.queue(id, "mention", Galaxy.now(), { name = p.name })
+				end
 			end
 		end
 	end
@@ -704,6 +709,20 @@ local function onTransport(player: Player, fromId: string, toId: string, amounts
 		remote.send(to.owner, { kind = "gain", amount = give, note = note })
 	end
 	return give
+end
+
+-- Takes a player out of a guild outside of a request (account deletion).
+function Guilds.drop(userId: number, gid: string)
+	pcall(function()
+		local rec = mutate(gid, function(r)
+			SocialRules.removeMember(r, userId)
+			return nil
+		end)
+		refreshIndexEntry(rec)
+		if SocialRules.memberCount(rec) > 0 then
+			announce(gid)
+		end
+	end)
 end
 
 -- Guild planets pay every member with a fleet on a contact tile the planet's full rate.

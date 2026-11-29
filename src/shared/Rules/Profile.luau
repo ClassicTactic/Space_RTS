@@ -95,6 +95,9 @@ function Profile.new(userId: number, name: string, now: number): Profile
 		blocked = {},
 		receivedAt = 0,
 		accolades = {},
+		loyalty = { lastDay = -1, streak = 0 },
+		purchases = {},
+		deleteAt = 0,
 	}
 	local fid = Profile.fleetIdFor(p, 1)
 	p.nextId = 2
@@ -339,6 +342,32 @@ function Profile.settle(p: Profile, now: number): { Event }
 		Profile.autofill(p)
 	end
 	return events
+end
+
+-- When the next craft, upgrade or aura level finishes, or nil if nothing is running.
+function Profile.nextDoneAt(p: Profile): number?
+	local best: number? = nil
+	local function consider(t: number)
+		if best == nil or t < best then
+			best = t
+		end
+	end
+	for _, s in p.ships do
+		if s.upgrade then
+			consider(s.upgrade.startedAt + s.upgrade.duration)
+		end
+		for _, h in s.hulls or {} do
+			if h.upgrade then
+				consider(h.upgrade.startedAt + h.upgrade.duration)
+			end
+		end
+	end
+	for _, q in p.queues do
+		if #q.items > 0 then
+			consider(q.startedAt + q.items[1].duration)
+		end
+	end
+	return best
 end
 
 -- Crafting ---------------------------------------------------------------------------------
