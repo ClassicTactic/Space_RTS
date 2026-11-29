@@ -88,10 +88,13 @@ function Profile.new(userId: number, name: string, now: number): Profile
 		guild = nil,
 		stats = {},
 		inbox = {},
+		incomePerMin = { 0, 0, 0, 0 },
+		netPerMin = { 0, 0, 0, 0 },
+		flags = {},
 	}
 	local fid = Profile.fleetIdFor(p, 1)
 	p.nextId = 2
-	p.fleets[fid] = { name = "Fleet 1", autofill = true, cooldownUntil = 0, lastCombat = -math.huge }
+	p.fleets[fid] = { name = "Fleet 1", autofill = true, cooldownUntil = 0, lastCombat = 0 }
 	for _, kind in Ships.START_FLEET do
 		local s = newShip(p, kind, 1, now)
 		local fleet = Profile.fleetOf(p, fid)
@@ -101,6 +104,40 @@ function Profile.new(userId: number, name: string, now: number): Profile
 		p.ships[s.id] = s
 	end
 	return p
+end
+
+-- Brings a saved profile up to the current format. Old saves keep everything they have and
+-- gain any field added since, with its default.
+function Profile.migrate(data: any, userId: number, name: string, now: number): Profile
+	local fresh = Profile.new(userId, name, now)
+	if type(data) ~= "table" then
+		return fresh
+	end
+	for k, v in fresh :: any do
+		if data[k] == nil then
+			-- New fields get defaults, but an old player never gets a second starting fleet.
+			if k ~= "ships" and k ~= "fleets" then
+				data[k] = v
+			else
+				data[k] = {}
+			end
+		end
+	end
+	for _, bag in { "speedup", "shield" } do
+		if type(data.items[bag]) ~= "table" then
+			data.items[bag] = {}
+		end
+	end
+	for _, info in data.fleets do
+		info.cooldownUntil = info.cooldownUntil or 0
+		info.lastCombat = info.lastCombat or 0
+		if info.autofill == nil then
+			info.autofill = true
+		end
+	end
+	data.version = Profile.VERSION
+	data.userId = userId
+	return data :: Profile
 end
 
 -- Ships in a fleet, in a stable order.
@@ -614,8 +651,7 @@ function Profile.split(p: Profile, mainShipId: string, now: number): (string?, s
 	p.nextId += 1
 	local fid = Profile.fleetIdFor(p, n)
 	local count = Profile.fleetCount(p)
-	p.fleets[fid] =
-		{ name = `Fleet {count + 1}`, autofill = true, cooldownUntil = 0, lastCombat = -math.huge }
+	p.fleets[fid] = { name = `Fleet {count + 1}`, autofill = true, cooldownUntil = 0, lastCombat = 0 }
 	local from = s.fleet
 	s.fleet = fid
 	s.x, s.y, s.rot = 0, 0, 0

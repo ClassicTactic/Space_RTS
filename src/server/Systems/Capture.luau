@@ -18,6 +18,8 @@ local Spoils = (require :: any)(Rules:WaitForChild("Spoils"))
 local Combat = (require :: any)(Config:WaitForChild("Combat"))
 local Ships = (require :: any)(Config:WaitForChild("Ships"))
 
+local Signal = (require :: any)(Shared:WaitForChild("Signal"))
+
 local Net = require(script.Parent.Net)
 local Galaxy = require(script.Parent.Galaxy)
 local PlayerData = require(script.Parent.PlayerData)
@@ -32,6 +34,9 @@ end
 
 -- Called after a capture so guild planets can be shared with the whole guild.
 Capture.captured = nil :: ((p: any, planetId: number) -> ())?
+
+-- Fired with (userId, planetId) after any capture.
+Capture.taken = Signal.new()
 
 type Siege = { planet: number, owner: number, lastHarass: number }
 
@@ -96,7 +101,7 @@ function Capture.take(p: any, planetId: number)
 	PlayerData.givePlanet(p, planetId)
 	s.hp = planet.maxHp
 	s.hpAt = Galaxy.now()
-	s.lastHitAt = -math.huge
+	s.lastHitAt = 0
 	Galaxy.planetChanged(planetId)
 	ProfileRules.count(p, "captures")
 	if wasNeutral then
@@ -119,6 +124,7 @@ function Capture.take(p: any, planetId: number)
 	if hook then
 		hook(p, planetId)
 	end
+	Capture.taken:fire(p.userId, planetId)
 end
 
 -- Damage per second a fleet deals to a planet from where it stands, and its bombardment ships.

@@ -8,10 +8,16 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local NetDefs = (require :: any)(Shared:WaitForChild("Net"))
+local Signal = (require :: any)(Shared:WaitForChild("Signal"))
 
 type Handler = (player: Player, ...any) -> any
 
 local Net = {}
+
+Net.order = 0
+
+-- Fired with (player, action, ...args) after a request succeeds (tutorial, stats).
+Net.done = Signal.new()
 
 local handlers: { [string]: Handler } = {}
 local buckets: { [Player]: { tokens: number, at: number } } = {}
@@ -145,6 +151,7 @@ local function onRequest(player: Player, action: any, ...: any): (boolean, any)
 	end
 	local ok, result = pcall(handler, player, table.unpack(args, 1, args.n))
 	if ok then
+		Net.done:fire(player, action, table.unpack(args, 1, args.n))
 		return true, result
 	end
 	local msg = tostring(result)

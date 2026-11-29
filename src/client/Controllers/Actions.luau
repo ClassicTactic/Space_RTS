@@ -14,8 +14,23 @@ local Ui = require(Lib.Ui)
 local Hud = require(script.Parent.Hud)
 local WorldView = require(script.Parent.WorldView)
 local FleetScreen = require(script.Parent.FleetScreen)
+local Panels = require(script.Parent.Panels)
+local TutorialCard = require(script.Parent.TutorialCard)
 
 local Actions = {}
+
+-- Hostile requests confirm first while a shield is up.
+local function hostile(action: string, ...: any)
+	local args = table.pack(...)
+	Panels.beforeHostile(function()
+		task.spawn(function()
+			local ok, result = Net.request(action, table.unpack(args, 1, args.n))
+			if not ok then
+				State.say(result)
+			end
+		end)
+	end)
+end
 
 local function call(action: string, ...: any)
 	local args = table.pack(...)
@@ -74,7 +89,7 @@ local function forSelection(sel: any): { { any } }
 				table.insert(out, {
 					"Engage",
 					function()
-						call("engage", mine[1].id, f.id)
+						hostile("engage", mine[1].id, f.id)
 					end,
 					Ui.COLORS.bad:Lerp(Ui.COLORS.panelLight, 0.4),
 				})
@@ -89,9 +104,11 @@ local function forSelection(sel: any): { { any } }
 				table.insert(out, {
 					"Attack",
 					function()
-						for _, f in near do
-							call("attackPlanet", f.id, planet.id)
-						end
+						Panels.beforeHostile(function()
+							for _, f in near do
+								call("attackPlanet", f.id, planet.id)
+							end
+						end)
 					end,
 					Ui.COLORS.bad:Lerp(Ui.COLORS.panelLight, 0.4),
 				})
@@ -123,6 +140,14 @@ end
 
 function Actions.init()
 	table.insert(Hud.extraActions, forSelection)
+	FleetScreen.opened = function()
+		TutorialCard.report("openedFleet")
+	end
+	Panels.sheetOpened = function(name)
+		if name == "inbox" then
+			TutorialCard.report("openedInbox")
+		end
+	end
 end
 
 return Actions

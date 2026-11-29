@@ -42,6 +42,11 @@ Net.ACTIONS = {
 	attackPlanet = { "id", "int" },
 	stopAttack = { "id" },
 	raidMoon = { "id", "int" },
+
+	-- Milestone 4: new players and test tools
+	tutorial = { "id" }, -- a trigger only the phone sees ("ack", "sawHeatMap"...)
+	skipTutorial = {},
+	dev = { "id", "num?" }, -- test place tools: "resources", "finish", "skip" (seconds)
 } :: { [string]: { string } }
 
 -- Push kinds.

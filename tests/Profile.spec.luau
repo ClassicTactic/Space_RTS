@@ -229,4 +229,32 @@ return function(T)
 			T.equal(top[2].minutes, 10080)
 		end)
 	end)
+	T.describe("Profile.migrate", function()
+		T.it("fills fields an old save is missing without adding a starting fleet", function()
+			local old = { resources = { 1, 2, 3, 4 }, ships = {}, fleets = {}, items = { speedup = {} } }
+			local p = Profile.migrate(old, 7, "B", 50)
+			T.list(p.resources, { 1, 2, 3, 4 })
+			T.equal(next(p.ships), nil)
+			T.truthy(p.items.shield ~= nil)
+			T.truthy(p.inbox ~= nil)
+			T.equal(p.version, Profile.VERSION)
+		end)
+		T.it("makes a fresh profile from nothing", function()
+			local p = Profile.migrate(nil, 7, "B", 50)
+			T.equal(Profile.fleetCount(p), 1)
+		end)
+		T.it("never stores infinities (DataStores can't save them)", function()
+			local p = Profile.new(1, "A", 0)
+			local function scan(t: any)
+				for _, v in t do
+					if type(v) == "number" then
+						T.truthy(v == v and math.abs(v) ~= math.huge, "found an infinity")
+					elseif type(v) == "table" then
+						scan(v)
+					end
+				end
+			end
+			scan(p)
+		end)
+	end)
 end
