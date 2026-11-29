@@ -91,6 +91,10 @@ function Profile.new(userId: number, name: string, now: number): Profile
 		incomePerMin = { 0, 0, 0, 0 },
 		netPerMin = { 0, 0, 0, 0 },
 		flags = {},
+		friends = {},
+		blocked = {},
+		receivedAt = 0,
+		accolades = {},
 	}
 	local fid = Profile.fleetIdFor(p, 1)
 	p.nextId = 2

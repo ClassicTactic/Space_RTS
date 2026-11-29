@@ -46,6 +46,26 @@ Net.ACTIONS = {
 	-- Milestone 4: new players and test tools
 	tutorial = { "id" }, -- a trigger only the phone sees ("ack", "sawHeatMap"...)
 	skipTutorial = {},
+	-- Milestone 6: social and guilds.
+	transmit = { "int", "str", "text" }, -- to user, subject, body
+	viewProfile = { "int", "id?" }, -- user, the fleet that was tapped
+	setFriend = { "int", "bool" },
+	setBlocked = { "int", "bool" },
+	friends = {},
+	renameFleet = { "id", "str" },
+	guildCreate = { "str", "str" }, -- name, tag
+	guildList = {},
+	guildInfo = {},
+	guildJoin = { "id" },
+	guildLeave = {},
+	guildInvite = { "int" },
+	guildKick = { "int" },
+	guildRank = { "int", "id" }, -- member, "member" | "officer" | "leader"
+	guildMark = { "int", "id" }, -- planet, "home" | "target" | "none"
+	guildChat = { "str" },
+	guildBroadcast = { "str", "text" },
+	guildOpen = { "bool" },
+	transport = { "id", "id", "ints" }, -- my fleet, their fleet, { flux, struct, sil, carb }
 	dev = { "id", "num?" }, -- test place tools: "resources", "finish", "skip" (seconds)
 } :: { [string]: { string } }
 
@@ -58,6 +78,8 @@ Net.PUSHES = {
 	toast = "toast", -- a short message to show on screen
 	report = "report", -- a battle report
 	moon = "moon", -- a moon's HP changed (nil HP = destroyed)
+	guild = "guild", -- the player's guild changed (members, ranks, marks); refetch with guildInfo
+	chat = "chat", -- a guild chat message
 }
 
 -- Rate limit for requests: a bucket of 30 that refills 15 per second.

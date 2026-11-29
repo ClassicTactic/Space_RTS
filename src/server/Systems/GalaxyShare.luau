@@ -255,6 +255,11 @@ local function userValue(userId: number): any?
 		shieldUntil = p.shieldUntil,
 		resources = p.resources,
 		fleets = fleets,
+		receivedAt = p.receivedAt,
+		seedLevel = ProfileRules.seedLevel(p),
+		planets = #p.planets,
+		accolades = p.accolades,
+		stats = p.stats,
 	}
 end
 

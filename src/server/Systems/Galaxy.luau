@@ -41,6 +41,8 @@ export type MapFleet = {
 	planet: number?, -- for raiders: the planet they guard
 	stepsTaken: number?,
 	remote: boolean?, -- controlled by another server of this galaxy
+	tag: string?, -- the owner's guild tag, shown next to the name
+	guild: string?, -- the owner's guild id
 }
 
 export type PlanetState = {
@@ -178,6 +180,8 @@ function Galaxy.fleetView(f: MapFleet): { [string]: any }
 		y = f.y,
 		move = f.move,
 		charges = f.charges,
+		tag = f.tag,
+		guild = f.guild,
 	}
 end
 
@@ -452,6 +456,8 @@ function Galaxy.applyRemoteFleet(id: string, view: { [string]: any }?)
 			f.stepsTaken = 0
 			f.charges = view.charges or f.charges
 			f.name = view.name or f.name
+			f.tag = view.tag
+			f.guild = view.guild
 			f.remote = true
 			Galaxy.fleetChanged(f, oldChunk)
 			Galaxy.remoteMoved:fire(f)
@@ -467,6 +473,8 @@ function Galaxy.applyRemoteFleet(id: string, view: { [string]: any }?)
 				dest = view.dest,
 				charges = view.charges or { full = 0, fillingSince = 0 },
 				planet = view.planet,
+				tag = view.tag,
+				guild = view.guild,
 				remote = true,
 			})
 			local placed = Galaxy.fleets[id]
@@ -524,6 +532,8 @@ function Galaxy.shareFleet(f: MapFleet): { [string]: any }
 		dest = f.dest,
 		charges = f.charges,
 		planet = f.planet,
+		tag = f.tag,
+		guild = f.guild,
 	}
 end
 

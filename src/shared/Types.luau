@@ -105,6 +105,10 @@ export type Profile = {
 	netPerMin: Amounts?, -- income minus upkeep (what the phone counts with between updates)
 	flags: { [string]: boolean }, -- one-off things already shown (reminders and the like)
 	galaxy: number?, -- the galaxy this player belongs to (galaxy directory id)
+	friends: { [string]: string }, -- user id -> name
+	blocked: { [string]: string }, -- user id -> name; their transmissions never arrive
+	receivedAt: number, -- last guild resource transfer received
+	accolades: { string },
 }
 
 -- A timer that is never ticked: it stores when it started and how long it runs.

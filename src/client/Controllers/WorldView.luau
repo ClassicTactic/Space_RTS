@@ -208,7 +208,7 @@ local function syncFleetPart(f: any)
 			Adornee = body,
 			Parent = body,
 		}, {
-			Ui.label(f.name, {
+			Ui.label(if f.tag then `[{f.tag}] {f.name}` else f.name, {
 				Size = UDim2.fromScale(1, 1),
 				TextXAlignment = Enum.TextXAlignment.Center,
 				MaxText = 14,
@@ -221,7 +221,7 @@ local function syncFleetPart(f: any)
 	p.body.Color = fleetColor(f)
 	local text = (p.label :: any):FindFirstChildOfClass("TextLabel")
 	if text then
-		text.Text = f.name
+		text.Text = if f.tag then `[{f.tag}] {f.name}` else f.name
 	end
 end
 

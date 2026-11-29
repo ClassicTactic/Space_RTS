@@ -34,6 +34,9 @@ PlayerData.elsewhere = function(_userId: number): boolean
 	return false
 end
 
+-- The tag of a guild id, for fleets placed on the map (Guilds sets it).
+PlayerData.guildTag = nil :: ((guildId: string) -> string?)?
+
 -- Decides whether a player plays on this server (the Router sets it). Returns false when
 -- the player is being sent to a server running their galaxy.
 PlayerData.route = nil :: ((player: Player, profile: any) -> boolean)?
@@ -112,6 +115,20 @@ function PlayerData.save(userId: number, release: boolean): boolean
 		warn(`[PlayerData] lost the save lock for {userId}`)
 	end
 	return ok
+end
+
+-- Reads a saved profile without loading or locking it (for profile views). May be a little
+-- out of date when another server holds it.
+function PlayerData.peek(userId: number): any
+	local p = profiles[userId]
+	if p then
+		return p
+	end
+	local ok, record = Store.get(PlayerData.STORE, key(userId))
+	if ok and type(record) == "table" and type(record.data) == "table" then
+		return record.data
+	end
+	return nil
 end
 
 -- Saves a profile, lets go of its lock and forgets it.
@@ -251,6 +268,8 @@ function PlayerData.syncFleets(p: any)
 				x, y = Galaxy.freeTileNear(rx, ry, 40)
 			end
 			if x and y then
+				local tag = PlayerData.guildTag
+				local gid = if tag then p.guild else nil
 				Galaxy.place({
 					id = fid,
 					owner = p.userId,
@@ -259,6 +278,8 @@ function PlayerData.syncFleets(p: any)
 					x = x,
 					y = y,
 					charges = info.charges or { full = World.NEW_FLEET_CHARGES, fillingSince = now },
+					guild = gid,
+					tag = if tag and gid then tag(gid) else nil,
 				})
 			end
 		end

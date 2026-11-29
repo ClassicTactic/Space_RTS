@@ -131,7 +131,7 @@ function Panels.describeReport(r: any): (string, string)
 		end
 		return "Moon raided", body
 	elseif r.kind == "message" then
-		return `From {r.from}`, r.text
+		return r.subject or `From {r.from}`, `From {r.from}\n{r.text}`
 	end
 	return r.title or "Message", r.text or ""
 end
@@ -180,6 +180,18 @@ end
 function Panels.open(name: string, title: string)
 	showSheet(name, title)
 end
+
+-- The sheet showing now, or nil.
+function Panels.current(): string?
+	return if sheet.Visible then openSheet else nil
+end
+
+function Panels.close()
+	sheet.Visible = false
+end
+
+-- The social screens set this: open a transmission to a player (reply from the inbox).
+Panels.compose = nil :: ((userId: number, name: string, subject: string?) -> ())?
 
 function Panels.refresh()
 	if openSheet and sheet.Visible then
@@ -245,6 +257,13 @@ local function inboxSheet()
 				sheet.Visible = false
 				CameraRig.lookAtTile(r.x, r.y, 120)
 			end, { Size = UDim2.new(0, 160, 1, 0), Parent = br })
+		end
+		local compose = Panels.compose
+		if r.kind == "message" and r.fromId and compose then
+			local br = buttonRow()
+			Ui.button("Reply", function()
+				compose(r.fromId, r.from, if r.subject then `Re: {r.subject}` else nil)
+			end, { Size = UDim2.new(0, 120, 1, 0), Parent = br })
 		end
 	end
 end
